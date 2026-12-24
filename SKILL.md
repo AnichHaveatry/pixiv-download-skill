@@ -88,7 +88,13 @@ pixiv.txt                                inside each work folder / zip root
   removed once the zip passes verification.
 - Filenames are the originals from `i.pximg.net` (e.g. `123456789_p0.png`).
 - `pixiv.txt` layout: artwork URL, blank line, `series title #N` (series works
-  only), title, description (`<br>` → newline), blank line, tag row.
+  only), title, description (`<br>` → newline), blank line, tag row, blank
+  line, `发布时间: YYYY-MM-DD HH:MM:SS (JST)` (the work's `createDate`).
+- Timestamps: each page image `pN` gets filesystem mtime = publish time
+  (`createDate`) + N × 2 seconds, ascending in web page order (numeric `N`,
+  so `p10` comes after `p9`). In zip / flat modes the timestamps are set on
+  the temp files before packing, so 7-Zip stores them in the zip entries and
+  extraction restores the order; packing verifies each entry's time.
 - Tag row: space-separated labels `R-18`/`R-18G`, `AI生成` (aiType==2),
   `原创` (isOriginal) when applicable, then each tag as
   `#tag+EnglishTranslation` separated by spaces (translations from the

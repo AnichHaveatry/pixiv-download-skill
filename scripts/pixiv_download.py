@@ -13,7 +13,8 @@ logged-in PHPSESSID is supplied, the official pages API is used instead.
 
 Output layouts (--mode, original filenames preserved, each work gets a
 pixiv.txt; same-title works by one author are numbered " (1)", " (2)", ... in
-publish-time order once a title collides):
+publish-time order once a title collides; each work's page images get mtimes
+createDate + 2s * page index, so p0..pN sort earliest->latest in web order):
 
     plain  <out>/<author>/<series title>/<NN title>/<id>_p<N>.<ext>
            <out>/<author>/<title>/...                          (single artwork)
@@ -151,7 +152,49 @@ def pixiv_txt_content(work):
     tags = _tag_line(work)
     if tags:
         lines.extend(["", tags])
+    published = publish_time_text(work)
+    if published:
+        lines.extend(["", published])
     return "\n".join(lines) + "\n"
+
+
+def publish_time_text(work):
+    try:
+        dt = datetime.fromisoformat(work["createDate"]).astimezone(JST)
+    except (KeyError, TypeError, ValueError):
+        return ""
+    return "发布时间: " + dt.strftime("%Y-%m-%d %H:%M:%S") + " (JST)"
+
+
+PAGE_STEP = 2  # seconds; zip (DOS) timestamps have 2-second resolution
+
+
+def work_base_epoch(work):
+    dt = datetime.fromisoformat(work["createDate"])
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp())
+
+
+def page_times(folder, work):
+    """(page number, path) of a work's images, ordered by web page index."""
+    pat = re.compile(re.escape(f"{work['id']}_p") + r"(\d+)\.[A-Za-z0-9]+$")
+    pages = []
+    for f in os.listdir(folder):
+        m = pat.match(f)
+        p = os.path.join(folder, f)
+        if m and os.path.isfile(p):
+            pages.append((int(m.group(1)), p))
+    return sorted(pages)
+
+
+def apply_page_timestamps(folder, work):
+    """Set mtimes so pages run earliest->latest in web page order: pN gets
+    createDate + N * PAGE_STEP seconds."""
+    base = work_base_epoch(work)
+    for n, path in page_times(folder, work):
+        t = base + n * PAGE_STEP
+        os.utime(path, (t, t))
 
 
 def get_work(session, illust_id):
@@ -361,6 +404,7 @@ def download_work(session, work, folder, pool, workers):
                           f"upload date", flush=True)
                 else:
                     skipped += 1
+    apply_page_timestamps(folder, work)
     with open(os.path.join(folder, "pixiv.txt"), "w", encoding="utf-8") as f:
         f.write(pixiv_txt_content(work))
     print(f"[+] {work['id']} {work['title']} "
@@ -387,7 +431,7 @@ def work_files(folder):
                   and not f.endswith(".part"))
 
 
-def pack_work(folder, archive):
+def pack_work(folder, archive, work=None):
     """Zip the files inside folder (directly at the archive root) into archive,
     verify the archive, then delete folder. Falls back to zipfile if 7z is
     missing. Returns True on success."""
@@ -416,6 +460,14 @@ def pack_work(folder, archive):
             if (len(names) != len(files) or set(names) != set(files)
                     or zf.testzip() is not None):
                 raise RuntimeError("verification failed")
+            if work is not None:
+                base = work_base_epoch(work)
+                info = {i.filename: i for i in zf.infolist()}
+                for n, path in page_times(folder, work):
+                    t = time.localtime(base + n * PAGE_STEP)
+                    if info[os.path.basename(path)].date_time != t[:6]:
+                        raise RuntimeError(
+                            f"timestamp mismatch for {os.path.basename(path)}")
         os.replace(tmp, archive)
     except Exception as exc:
         if os.path.exists(tmp):
@@ -601,7 +653,7 @@ def main():
                 total["ok"] += o
                 total["skipped"] += s
                 total["failed"] += f_
-                if archive and not pack_work(folder, archive):
+                if archive and not pack_work(folder, archive, w):
                     total["failed"] += 1
             if args.mode == "flat":
                 remove_if_empty(stage_base)
@@ -641,7 +693,7 @@ def main():
                     folder = os.path.join(stage_base, name)
                     o, s, f_ = download_work(session, work, folder, pool,
                                              args.workers)
-                    if not pack_work(folder, archive):
+                    if not pack_work(folder, archive, work):
                         f_ += 1
                     if args.mode in ("flat", "zip"):
                         remove_if_empty(stage_base)
