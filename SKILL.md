@@ -78,7 +78,10 @@ pixiv.txt                                inside each work folder / zip root
   `[<author>] <series title>/` collection folder in flat mode), with one
   entry per episode (`<NN title>`); single artworks go directly under
   `<author>/` (or `[<author>] <title>.zip` at the root in flat mode).
-  Same-title works by one author get `(2)`, `(3)` suffixes. Never put series
+  Same-title works by one author are numbered `(1)`, `(2)`, ... in
+  publish-time order (`createDate`) once a title collides; a lone work keeps
+  the unnumbered name, and an existing unnumbered file is renamed when a
+  sibling arrives. Never put series
   episode folders directly under `<author>/` in plain mode.
 - In zip / flat modes the zip root contains the files directly (no top-level
   folder): the images plus `pixiv.txt`. The original downloaded folder is

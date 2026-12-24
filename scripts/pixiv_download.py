@@ -12,7 +12,8 @@ extensions png/jpg/gif. Referer https://www.pixiv.net/ is required. If a
 logged-in PHPSESSID is supplied, the official pages API is used instead.
 
 Output layouts (--mode, original filenames preserved, each work gets a
-pixiv.txt; same-title works by one author get " (2)", " (3)" suffixes):
+pixiv.txt; same-title works by one author are numbered " (1)", " (2)", ... in
+publish-time order once a title collides):
 
     plain  <out>/<author>/<series title>/<NN title>/<id>_p<N>.<ext>
            <out>/<author>/<title>/...                          (single artwork)
@@ -451,6 +452,98 @@ def remove_if_empty(path):
         pass
 
 
+def artwork_id_from_line(line):
+    m = re.search(r"/artworks/(\d+)", line)
+    return m.group(1) if m else None
+
+
+def zip_work_id(archive):
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            txt = zf.read("pixiv.txt").decode("utf-8", "replace")
+    except Exception:
+        return None
+    return artwork_id_from_line(txt.splitlines()[0] if txt else "")
+
+
+def dir_work_id(folder):
+    try:
+        with open(os.path.join(folder, "pixiv.txt"), encoding="utf-8") as fh:
+            return artwork_id_from_line(fh.readline())
+    except OSError:
+        return None
+
+
+def title_variants(directory, stem, ext, is_dir):
+    """Existing '<stem><ext>' (n=0) and '<stem> (N)<ext>' entries, sorted by N."""
+    check = os.path.isdir if is_dir else os.path.isfile
+    try:
+        entries = os.listdir(directory)
+    except OSError:
+        entries = []
+    found = []
+    base = os.path.join(directory, stem + ext)
+    if check(base):
+        found.append((0, base))
+    pat = re.compile(re.escape(stem) + r" \((\d+)\)" + re.escape(ext) + r"$")
+    for e in entries:
+        m = pat.match(e)
+        if m:
+            p = os.path.join(directory, e)
+            if check(p):
+                found.append((int(m.group(1)), p))
+    found.sort()
+    return found
+
+
+def numbered_name(stem, n, ext):
+    return stem + ext if n == 0 else f"{stem} ({n}){ext}"
+
+
+def resolve_title_path(session, directory, stem, ext, is_dir, work, read_wid):
+    """Path for a single artwork among same-title siblings of one author.
+
+    A lone work keeps the unnumbered name; once siblings collide they are
+    all numbered (1), (2), ... in the author's publish-time order
+    (createDate), renaming existing ones when needed. A work already
+    present is reused for resume."""
+    variants = title_variants(directory, stem, ext, is_dir)
+    entries = [[read_wid(p), p] for _, p in variants]
+    for ex_wid, p in entries:
+        if ex_wid == work["id"]:
+            return p
+    if not entries:
+        return os.path.join(directory, numbered_name(stem, 0, ext))
+    dates = {work["id"]: work.get("createDate") or ""}
+    for ex_wid, _ in entries:
+        if ex_wid and ex_wid not in dates:
+            try:
+                dates[ex_wid] = get_work(session, ex_wid).get("createDate") or ""
+            except Exception:
+                dates[ex_wid] = ""
+    group = entries + [[work["id"], None]]
+    group.sort(key=lambda e: (dates.get(e[0], "") or "9999",
+                              int(e[0]) if e[0] else 0))
+    renames = []
+    new_path = None
+    for i, (ex_wid, p) in enumerate(group, 1):
+        newp = os.path.join(directory, numbered_name(stem, i, ext))
+        if p is None:
+            new_path = newp
+        elif os.path.normcase(p) != os.path.normcase(newp):
+            renames.append((p, newp))
+    if renames:
+        rename = os.rename if is_dir else os.replace
+        tmps = []
+        for i, (old, new) in enumerate(renames):
+            tmp = new + f".renumber-{os.getpid()}-{i}"
+            rename(old, tmp)
+            tmps.append((tmp, new))
+        for tmp, new in tmps:
+            rename(tmp, new)
+    return new_path
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", required=True)
@@ -523,24 +616,8 @@ def main():
             stage_base = os.path.join(out_root, author_dir)
             print(f"[i] artwork: {work['title']} by {author}", flush=True)
             if args.mode == "plain":
-                folder = os.path.join(stage_base, title)
-                n = 1
-                while os.path.isdir(folder):
-                    # reuse this work's own folder (resume); a different work
-                    # with the same title gets a numbered suffix instead of
-                    # mixing files
-                    txt = os.path.join(folder, "pixiv.txt")
-                    same = False
-                    if os.path.isfile(txt):
-                        try:
-                            with open(txt, encoding="utf-8") as fh:
-                                same = f"/artworks/{wid}" in fh.readline()
-                        except OSError:
-                            pass
-                    if same:
-                        break
-                    n += 1
-                    folder = os.path.join(stage_base, f"{title} ({n})")
+                folder = resolve_title_path(session, stage_base, title, "",
+                                            True, work, dir_work_id)
                 o, s, f_ = download_work(session, work, folder, pool,
                                          args.workers)
                 out_path = folder
@@ -549,14 +626,8 @@ def main():
                               else stage_base)
                 stem = (f"[{author_dir}] {title}" if args.mode == "flat"
                         else title)
-                archive = os.path.join(final_base, stem + ".zip")
-                n = 1
-                while os.path.exists(archive):
-                    if work_in_zip(archive, wid):
-                        break
-                    n += 1
-                    archive = os.path.join(final_base,
-                                           f"{stem} ({n}).zip")
+                archive = resolve_title_path(session, final_base, stem, ".zip",
+                                             False, work, zip_work_id)
                 out_path = archive
                 if zip_has_file(archive, "pixiv.txt") and work_in_zip(archive, wid):
                     print(f"[=] {work['id']} {work['title']}: "
@@ -564,7 +635,9 @@ def main():
                           flush=True)
                     o = s = f_ = 0
                 else:
-                    name = title if n == 1 else f"{title} ({n})"
+                    m_num = re.search(r" \((\d+)\)\.zip$", archive)
+                    n = int(m_num.group(1)) if m_num else 0
+                    name = title if n == 0 else f"{title} ({n})"
                     folder = os.path.join(stage_base, name)
                     o, s, f_ = download_work(session, work, folder, pool,
                                              args.workers)
