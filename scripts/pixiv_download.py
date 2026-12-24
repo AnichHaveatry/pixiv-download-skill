@@ -11,16 +11,25 @@ original URL is reconstructed from the work's createDate:
 extensions png/jpg/gif. Referer https://www.pixiv.net/ is required. If a
 logged-in PHPSESSID is supplied, the official pages API is used instead.
 
-Output layout (original filenames preserved):
+Output layouts (--mode, original filenames preserved, each work gets a
+pixiv.txt; same-title works by one author get " (2)", " (3)" suffixes):
 
-    <out>/<author>/<series title>/<NN title>/<id>_p<N>.<ext>   (series episode)
-    <out>/<author>/<series title>/<NN title>/pixiv.txt
-    <out>/<author>/<title>/...                                 (single artwork)
-    (same-title works by one author get " (2)", " (3)" suffixes)
+    plain  <out>/<author>/<series title>/<NN title>/<id>_p<N>.<ext>
+           <out>/<author>/<title>/...                          (single artwork)
+    zip    <out>/<author>/<series title>/<NN title>.zip
+           <out>/<author>/<title>.zip
+    flat   <out>/[<author>] <series title>/<NN title>.zip
+           <out>/[<author>] <title>.zip
+
+Each .zip holds the images and pixiv.txt directly at its root (no outer
+folder) and is compressed with zip/Deflate, -mx=9, fb=64, all CPU threads.
+The temporary folder is verified and removed after archiving.
 
 Usage:
   python pixiv_download.py --url "https://www.pixiv.net/artworks/<id>"
   python pixiv_download.py --url "https://www.pixiv.net/user/<uid>/series/<sid>" --out pixiv
+  python pixiv_download.py --url "..." --out pixiv --mode zip
+  python pixiv_download.py --url "..." --out pixiv --mode flat
 """
 
 import argparse
@@ -29,9 +38,12 @@ import html
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.parse
+import zipfile
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -356,10 +368,98 @@ def download_work(session, work, folder, pool, workers):
     return ok, skipped, failed
 
 
+def find_7zip():
+    cands = [shutil.which("7z")]
+    for env in ("ProgramFiles", "ProgramFiles(x86)"):
+        pf = os.environ.get(env)
+        if pf:
+            cands.append(os.path.join(pf, "7-Zip", "7z.exe"))
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return None
+
+
+def work_files(folder):
+    return sorted(f for f in os.listdir(folder)
+                  if os.path.isfile(os.path.join(folder, f))
+                  and not f.endswith(".part"))
+
+
+def pack_work(folder, archive):
+    """Zip the files inside folder (directly at the archive root) into archive,
+    verify the archive, then delete folder. Falls back to zipfile if 7z is
+    missing. Returns True on success."""
+    files = work_files(folder)
+    if not files:
+        print(f"[x] nothing to zip in {folder}", flush=True)
+        return False
+    tmp = archive + ".part"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    seven = find_7zip()
+    try:
+        if seven:
+            subprocess.run(
+                [seven, "a", "-tzip", "-mx=9", "-mm=Deflate", "-mfb=64",
+                 f"-mmt={os.cpu_count() or 1}", "-y", "-bso0", "-bsp0",
+                 tmp, *files],
+                cwd=folder, check=True, capture_output=True)
+        else:
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED,
+                                 compresslevel=9) as zf:
+                for f in files:
+                    zf.write(os.path.join(folder, f), f)
+        with zipfile.ZipFile(tmp) as zf:
+            names = zf.namelist()
+            if (len(names) != len(files) or set(names) != set(files)
+                    or zf.testzip() is not None):
+                raise RuntimeError("verification failed")
+        os.replace(tmp, archive)
+    except Exception as exc:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        print(f"[x] zip failed for {folder}: {exc}", flush=True)
+        return False
+    shutil.rmtree(folder)
+    return True
+
+
+def zip_has_file(archive, name):
+    if not os.path.isfile(archive):
+        return False
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            return name in zf.namelist()
+    except Exception:
+        return False
+
+
+def work_in_zip(archive, wid):
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            txt = zf.read("pixiv.txt").decode("utf-8", "replace")
+        return f"/artworks/{wid}" in txt
+    except Exception:
+        return False
+
+
+def remove_if_empty(path):
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", required=True)
     ap.add_argument("--out", default=".")
+    ap.add_argument("--mode", choices=("plain", "zip", "flat"),
+                    default="plain",
+                    help="plain: folder tree (default); zip: one .zip per work "
+                         "beside its folder; flat: '[author] ' prefixed .zip "
+                         "files at the output root, series in '[author] series/'")
     ap.add_argument("--phpsessid", default=os.environ.get("PIXIV_PHPSESSID"))
     ap.add_argument("--proxy", default=os.environ.get("HTTPS_PROXY"))
     ap.add_argument("--workers", type=int, default=4)
@@ -370,7 +470,8 @@ def main():
     session, proxy = make_session(args.phpsessid, args.proxy)
     out_root = os.path.abspath(args.out)
     print(f"[i] proxy: {proxy or '(direct)'} | auth: "
-          f"{'PHPSESSID' if args.phpsessid else 'anonymous'}", flush=True)
+          f"{'PHPSESSID' if args.phpsessid else 'anonymous'} | "
+          f"mode: {args.mode}", flush=True)
 
     m_series = SERIES_RE.search(args.url)
     m_art = ARTWORK_RE.search(args.url)
@@ -383,49 +484,98 @@ def main():
             if args.limit:
                 works = works[:args.limit]
             author = works[0]["userName"] or "unknown"
+            author_dir = sanitize(author)
             series_title = sanitize(
                 str(series_info.get("title") or f"series {series_id}"))
-            base = os.path.join(out_root, sanitize(author), series_title)
+            stage_base = os.path.join(out_root, author_dir, series_title)
+            flat_base = os.path.join(out_root, f"[{author_dir}] {series_title}")
+            out_base = flat_base if args.mode == "flat" else stage_base
             print(f"[i] series: {series_info['title']} by {author} "
                   f"({len(works)} episodes, "
                   f"{sum(w['pages'] for w in works)} pages)", flush=True)
             for w in works:
-                folder = os.path.join(
-                    base, f"{w['order']:02d} {sanitize(str(w['title']))}")
+                name = f"{w['order']:02d} {sanitize(str(w['title']))}"
+                folder = os.path.join(stage_base, name)
+                archive = None
+                if args.mode != "plain":
+                    archive = os.path.join(out_base, name + ".zip")
+                    if (zip_has_file(archive, "pixiv.txt")
+                            and work_in_zip(archive, w["id"])):
+                        print(f"[=] {w['id']} {w['title']}: "
+                              f"{name}.zip already exists", flush=True)
+                        continue
                 o, s, f_ = download_work(session, w, folder, pool, args.workers)
                 total["ok"] += o
                 total["skipped"] += s
                 total["failed"] += f_
-            print(f"[i] output: {base}", flush=True)
+                if archive and not pack_work(folder, archive):
+                    total["failed"] += 1
+            if args.mode == "flat":
+                remove_if_empty(stage_base)
+                remove_if_empty(os.path.join(out_root, author_dir))
+            print(f"[i] output: {out_base}", flush=True)
         elif m_art:
             wid = m_art.group(1)
             work = get_work(session, wid)
             author = work["userName"] or "unknown"
-            base = os.path.join(out_root, sanitize(author))
+            author_dir = sanitize(author)
             title = sanitize(str(work["title"]))
-            folder = os.path.join(base, title)
-            n = 1
-            while os.path.isdir(folder):
-                # reuse this work's own folder (resume); a different work with
-                # the same title gets a numbered suffix instead of mixing files
-                same = False
-                txt = os.path.join(folder, "pixiv.txt")
-                if os.path.isfile(txt):
-                    try:
-                        with open(txt, encoding="utf-8") as fh:
-                            same = f"/artworks/{wid}" in fh.readline()
-                    except OSError:
-                        pass
-                if same:
-                    break
-                n += 1
-                folder = os.path.join(base, f"{title} ({n})")
+            stage_base = os.path.join(out_root, author_dir)
             print(f"[i] artwork: {work['title']} by {author}", flush=True)
-            o, s, f_ = download_work(session, work, folder, pool, args.workers)
+            if args.mode == "plain":
+                folder = os.path.join(stage_base, title)
+                n = 1
+                while os.path.isdir(folder):
+                    # reuse this work's own folder (resume); a different work
+                    # with the same title gets a numbered suffix instead of
+                    # mixing files
+                    txt = os.path.join(folder, "pixiv.txt")
+                    same = False
+                    if os.path.isfile(txt):
+                        try:
+                            with open(txt, encoding="utf-8") as fh:
+                                same = f"/artworks/{wid}" in fh.readline()
+                        except OSError:
+                            pass
+                    if same:
+                        break
+                    n += 1
+                    folder = os.path.join(stage_base, f"{title} ({n})")
+                o, s, f_ = download_work(session, work, folder, pool,
+                                         args.workers)
+                out_path = folder
+            else:
+                final_base = (out_root if args.mode == "flat"
+                              else stage_base)
+                stem = (f"[{author_dir}] {title}" if args.mode == "flat"
+                        else title)
+                archive = os.path.join(final_base, stem + ".zip")
+                n = 1
+                while os.path.exists(archive):
+                    if work_in_zip(archive, wid):
+                        break
+                    n += 1
+                    archive = os.path.join(final_base,
+                                           f"{stem} ({n}).zip")
+                out_path = archive
+                if zip_has_file(archive, "pixiv.txt") and work_in_zip(archive, wid):
+                    print(f"[=] {work['id']} {work['title']}: "
+                          f"{os.path.basename(archive)} already exists",
+                          flush=True)
+                    o = s = f_ = 0
+                else:
+                    name = title if n == 1 else f"{title} ({n})"
+                    folder = os.path.join(stage_base, name)
+                    o, s, f_ = download_work(session, work, folder, pool,
+                                             args.workers)
+                    if not pack_work(folder, archive):
+                        f_ += 1
+                    if args.mode in ("flat", "zip"):
+                        remove_if_empty(stage_base)
             total["ok"] += o
             total["skipped"] += s
             total["failed"] += f_
-            print(f"[i] output: {folder}", flush=True)
+            print(f"[i] output: {out_path}", flush=True)
         else:
             sys.exit("unrecognized pixiv URL (need /artworks/<id> or "
                      "/user/<uid>/series/<sid>)")

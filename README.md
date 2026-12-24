@@ -19,6 +19,11 @@ works without an account and always gets the original file.
   original names (`123456789_p0.png`) and formats (png / jpg / gif).
 - **Series aware** — walks the whole series in order and mirrors its structure
   as `<author>/<series title>/<NN title>/`.
+- **Three save layouts** — before each download Claude asks which layout you
+  want: uncompressed folders (`plain`), one zip per work beside its folder
+  (`zip`), or author-prefixed zips moved to the root (`flat`). In the zip
+  layouts the archive root directly lists the images + `pixiv.txt` (no outer
+  folder) and the temporary folder is removed after verification.
 - **No login** — anonymous by default, R-18 originals included; an optional
   `--phpsessid` switches to the official pages API.
 - **Metadata** — writes one `pixiv.txt` per work: artwork URL, series title and
@@ -59,6 +64,7 @@ Options:
 | Option | Meaning |
 | --- | --- |
 | `--out DIR` | destination (default: current directory) |
+| `--mode MODE` | output layout: `plain` (default), `zip`, or `flat` — see Output layout |
 | `--workers N` | concurrent downloads (default 4) |
 | `--limit N` | series only: first N episodes (debug) |
 | `--phpsessid XXX` | use a logged-in session (normally unnecessary) |
@@ -72,10 +78,21 @@ the `-X` flag does.)
 ## Output layout
 
 ```
-<out>/<author>/<series title>/<NN title>/<id>_p<N>.<ext>   series episode
-<out>/<author>/<title>/<id>_p<N>.<ext>                     single artwork
-<out>/<author>/.../pixiv.txt                               one per work
+plain:  <out>/<author>/<series title>/<NN title>/<id>_p<N>.<ext>   series episode
+        <out>/<author>/<title>/<id>_p<N>.<ext>                     single artwork
+zip:    <out>/<author>/<series title>/<NN title>.zip
+        <out>/<author>/<title>.zip
+flat:   <out>/[<author>] <series title>/<NN title>.zip
+        <out>/[<author>] <title>.zip
+pixiv.txt                                                         inside each work folder / zip root
 ```
+
+When the skill is used from Claude Code it asks which of the three layouts to
+use before downloading; single artworks not in a series simply omit the series
+level. `zip` and `flat` archives are built with the 7-Zip GUI parameters (zip,
+Deflate, max compression `-mx=9`, fast bytes 64, all CPU threads, no password;
+fallback to Python's `zipfile` if 7z is absent) and contain the images plus
+`pixiv.txt` directly at the archive root — no top-level folder.
 
 Filenames are the originals served by the CDN. `pixiv.txt` holds the artwork
 URL, `series title #N` for series works, the title, the description, and a tag
@@ -109,6 +126,8 @@ restricted where you live; you are responsible for what you download.
 
 把作品或系列的 pixiv 链接交给 Claude 即可：原图、原始文件名，按
 `作者/系列/章节` 归档，每部作品附带 `pixiv.txt`（标题、简介、带英文翻译的标签）。
+下载前 Claude 会让你从三种保存方式中选择：不压缩原样文件夹 / 每个作品原地打包
+zip / 加 `[作者名] ` 前缀并移到根目录的 zip。
 无需登录，断点续传，R-18 原图同样可下载。安装：
 
 ```powershell
