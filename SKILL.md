@@ -1,6 +1,6 @@
 ---
 name: pixiv-download
-description: Download pixiv series or single artworks — URLs like https://www.pixiv.net/user/<uid>/series/<sid> or https://www.pixiv.net/artworks/<id>. Saves original images with their original filenames and writes a pixiv.txt caption per work. Before downloading, ALWAYS ask the user to pick one of three output layouts (uncompressed folders / one zip per work / author-prefixed zips at the root). Use whenever the user gives a pixiv URL or asks to download pixiv images.
+description: Download pixiv series or single artworks in original quality — URLs like https://www.pixiv.net/user/UID/series/SID or https://www.pixiv.net/artworks/ID. Saves original images with their original filenames and writes a pixiv.txt caption per work. Use whenever the user gives a pixiv URL or asks to download pixiv images.
 ---
 
 # pixiv-download
@@ -30,12 +30,10 @@ omit the series level in every layout.
    directly lists the images + `pixiv.txt`.
 
 In modes 2 and 3 each work is downloaded to a temporary folder first, then
-compressed to a zip with the parameters from the 7-Zip GUI (zip format,
-Deflate, 7-最大压缩 `-mx=9`, 字大小 64 `-mfb=64`, all CPU threads, no
-password, no dictionary switch — 32 KB is Deflate's fixed window and 7z
-rejects `-md` for zip), verified (entry names + CRC), and the temporary
-folder is deleted. 7-Zip CLI (on PATH, or in the standard Program Files install directory)
-is used; if missing the script falls back to Python's zipfile.
+compressed by the script with 7-Zip's fixed zip settings (Deflate, maximum
+compression, all threads, no password; Python's `zipfile` at maximum
+compression if 7z is missing), verified (entry names + CRC), and the
+temporary folder is deleted. The exact flags live only in the script.
 
 ## Run
 
