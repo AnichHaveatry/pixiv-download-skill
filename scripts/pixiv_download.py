@@ -27,11 +27,16 @@ Each .zip holds the images and pixiv.txt directly at its root (no outer
 folder) and is compressed with zip/Deflate, -mx=9, fb=64, all CPU threads.
 The temporary folder is verified and removed after archiving.
 
+The default --out is ./pixiv. Ugoira animations (illustType 2) are skipped and
+reported for confirmation unless --ugoira is given; then the original
+i.pximg.net/img-zip-ugoira/.../<id>_ugoira1920x1080.zip is saved in the work.
+
 Usage:
   python pixiv_download.py --url "https://www.pixiv.net/artworks/<id>"
-  python pixiv_download.py --url "https://www.pixiv.net/user/<uid>/series/<sid>" --out pixiv
+  python pixiv_download.py --url "https://www.pixiv.net/user/<uid>/series/<sid>"
   python pixiv_download.py --url "..." --out pixiv --mode zip
   python pixiv_download.py --url "..." --out pixiv --mode flat
+  python pixiv_download.py --url "..." --ugoira
 """
 
 import argparse
@@ -207,6 +212,7 @@ def get_work(session, illust_id):
     return {
         "id": str(b["id"]),
         "title": b["illustTitle"],
+        "illustType": b.get("illustType"),
         "order": nav.get("order"),
         "seriesTitle": nav.get("title"),
         "seriesId": nav.get("seriesId"),
@@ -227,10 +233,36 @@ def get_work(session, illust_id):
     }
 
 
+def get_series_meta(session, series_id):
+    meta = ajax_json(session, f"/series/{series_id}", {"lang": "ja", "p": 1})
+    for s in meta.get("illustSeries") or []:
+        if str(s.get("id")) == str(series_id):
+            return s
+    raise RuntimeError(f"series {series_id} not found")
+
+
+def series_hint(session, work):
+    """One-line '[series]' hint so the agent can offer the whole series."""
+    sid = work["seriesId"]
+    title = work.get("seriesTitle") or f"series {sid}"
+    total = uid = None
+    try:
+        info = get_series_meta(session, sid)
+        title = info.get("title") or title
+        total = info.get("total")
+        uid = info.get("userId")
+    except Exception:
+        pass
+    pos = f"#{work.get('order')}" + (f"/{total}" if total else "")
+    hint = f'[series] {work["id"]} is {pos} of series "{title}"'
+    if uid:
+        hint += f": {ROOT}/users/{uid}/series/{sid}"
+    return hint
+
+
 def get_series_works(session, series_id):
     """Works in series order, walked via the seriesNav next-chain."""
-    meta = ajax_json(session, f"/series/{series_id}", {"lang": "ja", "p": 1})
-    series_info = meta["illustSeries"][0]
+    series_info = get_series_meta(session, series_id)
     works, seen = [], set()
     iid = int(series_info["firstIllustId"])
     while iid and iid not in seen:
@@ -343,8 +375,70 @@ def download_page(session, url, folder, retries=3):
     return None, f"not found (all extensions): {url}"
 
 
-def download_work(session, work, folder, pool, workers):
-    """Download all pages of one work and write its pixiv.txt."""
+def ugoira_name(work):
+    return f"{work['id']}_ugoira1920x1080.zip"
+
+
+def probe_ugoira_url(session, work, pool):
+    """Probe the original ugoira zip URL (ugoira_meta is 404 to guests)."""
+    dt = datetime.fromisoformat(work["createDate"]).astimezone(JST)
+    name = ugoira_name(work)
+    for off in (0, -1, 1, -2, 2):
+        m = dt + timedelta(minutes=off)
+        base = f"{IMG_CDN}/img-zip-ugoira/img/{m:%Y/%m/%d/%H/%M}"
+        futs = [pool.submit(_head_ok, session, f"{base}/{sec:02d}/{name}")
+                for sec in range(60)]
+        for fut in concurrent.futures.as_completed(futs):
+            ok, url = fut.result()
+            if ok:
+                return url
+    return None
+
+
+def download_ugoira(session, work, folder, pool):
+    """Download the original animated zip into folder; returns 4 counts."""
+    os.makedirs(folder, exist_ok=True)
+    hit = None
+    for cd in image_dates(work):
+        hit = probe_ugoira_url(session, dict(work, createDate=cd), pool)
+        if hit:
+            break
+    if not hit:
+        print(f"[x] {work['id']} {work['title']}: ugoira original URL not found",
+              flush=True)
+        return 0, 0, 1, 0
+    path, status = download_page(session, hit, folder)
+    ok = skipped = failed = 0
+    if status == "ok":
+        ok += 1
+    elif status == "exists":
+        skipped += 1
+    else:
+        failed += 1
+        print(f"[x] {work['id']}: {status}", flush=True)
+    if not failed and not zipfile.is_zipfile(path):
+        failed, ok, skipped = 1, 0, 0
+        print(f"[x] {work['id']}: ugoira file is not a valid zip", flush=True)
+    if not failed:
+        t = work_base_epoch(work)
+        os.utime(path, (t, t))
+        with open(os.path.join(folder, "pixiv.txt"), "w", encoding="utf-8") as f:
+            f.write(pixiv_txt_content(work))
+    print(f"[+] {work['id']} {work['title']} (ugoira, original zip) "
+          f"ok={ok} skipped={skipped} failed={failed}", flush=True)
+    return ok, skipped, failed, 0
+
+
+def download_work(session, work, folder, pool, workers, allow_ugoira=False):
+    """Download all pages of one work and write its pixiv.txt.
+    Returns (ok, skipped, failed, nonimage_skipped)."""
+    if work.get("illustType") == 2:
+        if allow_ugoira:
+            return download_ugoira(session, work, folder, pool)
+        print(f"[?] {work['id']} {work['title']}: non-image work (ugoira); "
+              f"skipped — ask the user whether to download, then re-run with "
+              f"--ugoira", flush=True)
+        return 0, 0, 0, 1
     os.makedirs(folder, exist_ok=True)
     used_date = None
     try:
@@ -360,7 +454,7 @@ def download_work(session, work, folder, pool, workers):
         if not hit:
             print(f"[x] {work['id']} {work['title']}: original URL not found",
                   flush=True)
-            return 0, 0, 1
+            return 0, 0, 1, 0
         urls = urls_from_probe(hit, work["pages"])
         how = "probe"
     if len(urls) != work["pages"]:
@@ -410,7 +504,7 @@ def download_work(session, work, folder, pool, workers):
     print(f"[+] {work['id']} {work['title']} "
           f"({len(urls)} pages via {how}) ok={ok} skipped={skipped} "
           f"failed={failed}", flush=True)
-    return ok, skipped, failed
+    return ok, skipped, failed, 0
 
 
 def find_7zip():
@@ -468,6 +562,11 @@ def pack_work(folder, archive, work=None):
                     if info[os.path.basename(path)].date_time != t[:6]:
                         raise RuntimeError(
                             f"timestamp mismatch for {os.path.basename(path)}")
+                name = ugoira_name(work)
+                if name in info:
+                    t = time.localtime(work_base_epoch(work))
+                    if info[name].date_time != t[:6]:
+                        raise RuntimeError(f"timestamp mismatch for {name}")
         os.replace(tmp, archive)
     except Exception as exc:
         if os.path.exists(tmp):
@@ -599,7 +698,7 @@ def resolve_title_path(session, directory, stem, ext, is_dir, work, read_wid):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", required=True)
-    ap.add_argument("--out", default=".")
+    ap.add_argument("--out", default="pixiv")
     ap.add_argument("--mode", choices=("plain", "zip", "flat"),
                     default="plain",
                     help="plain: folder tree (default); zip: one .zip per work "
@@ -610,6 +709,10 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--limit", type=int, default=0,
                     help="series only: first N episodes (debug)")
+    ap.add_argument("--ugoira", action="store_true",
+                    help="also download ugoira animations (original zip); "
+                         "without it they are skipped and reported for "
+                         "confirmation")
     args = ap.parse_args()
 
     session, proxy = make_session(args.phpsessid, args.proxy)
@@ -621,7 +724,7 @@ def main():
     m_series = SERIES_RE.search(args.url)
     m_art = ARTWORK_RE.search(args.url)
 
-    total = {"ok": 0, "skipped": 0, "failed": 0}
+    total = {"ok": 0, "skipped": 0, "failed": 0, "nonimage": 0}
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         if m_series:
             series_id = m_series.group(2)
@@ -649,11 +752,14 @@ def main():
                         print(f"[=] {w['id']} {w['title']}: "
                               f"{name}.zip already exists", flush=True)
                         continue
-                o, s, f_ = download_work(session, w, folder, pool, args.workers)
+                o, s, f_, ni = download_work(session, w, folder, pool,
+                                             args.workers, args.ugoira)
                 total["ok"] += o
                 total["skipped"] += s
                 total["failed"] += f_
-                if archive and not pack_work(folder, archive, w):
+                total["nonimage"] += ni
+                if (archive and not ni
+                        and not pack_work(folder, archive, w)):
                     total["failed"] += 1
             if args.mode == "flat":
                 remove_if_empty(stage_base)
@@ -670,8 +776,9 @@ def main():
             if args.mode == "plain":
                 folder = resolve_title_path(session, stage_base, title, "",
                                             True, work, dir_work_id)
-                o, s, f_ = download_work(session, work, folder, pool,
-                                         args.workers)
+                o, s, f_, ni = download_work(session, work, folder, pool,
+                                             args.workers, args.ugoira)
+                total["nonimage"] += ni
                 out_path = folder
             else:
                 final_base = (out_root if args.mode == "flat"
@@ -685,28 +792,32 @@ def main():
                     print(f"[=] {work['id']} {work['title']}: "
                           f"{os.path.basename(archive)} already exists",
                           flush=True)
-                    o = s = f_ = 0
+                    o = s = f_ = ni = 0
                 else:
                     m_num = re.search(r" \((\d+)\)\.zip$", archive)
                     n = int(m_num.group(1)) if m_num else 0
                     name = title if n == 0 else f"{title} ({n})"
                     folder = os.path.join(stage_base, name)
-                    o, s, f_ = download_work(session, work, folder, pool,
-                                             args.workers)
-                    if not pack_work(folder, archive, work):
+                    o, s, f_, ni = download_work(session, work, folder, pool,
+                                                 args.workers, args.ugoira)
+                    if not ni and not pack_work(folder, archive, work):
                         f_ += 1
                     if args.mode in ("flat", "zip"):
                         remove_if_empty(stage_base)
             total["ok"] += o
             total["skipped"] += s
             total["failed"] += f_
+            total["nonimage"] += ni
             print(f"[i] output: {out_path}", flush=True)
+            if work.get("seriesId"):
+                print(series_hint(session, work), flush=True)
         else:
             sys.exit("unrecognized pixiv URL (need /artworks/<id> or "
                      "/user/<uid>/series/<sid>)")
 
     print(f"[done] downloaded={total['ok']} skipped={total['skipped']} "
-          f"failed={total['failed']}", flush=True)
+          f"failed={total['failed']} nonimage={total['nonimage']}",
+          flush=True)
     if total["failed"]:
         sys.exit(1)
 

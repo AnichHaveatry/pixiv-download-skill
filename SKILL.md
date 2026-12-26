@@ -1,6 +1,6 @@
 ---
 name: pixiv-download
-description: Download pixiv series or single artworks in original quality — URLs like https://www.pixiv.net/user/UID/series/SID or https://www.pixiv.net/artworks/ID. Saves original images with their original filenames and writes a pixiv.txt caption per work. Use whenever the user gives a pixiv URL or asks to download pixiv images.
+description: Download pixiv series or single artworks in original quality — URLs like https://www.pixiv.net/user/UID/series/SID or https://www.pixiv.net/artworks/ID, including ugoira animations when requested. Saves originals with their original filenames under ./pixiv and writes a pixiv.txt caption per work; flags works that belong to a series and non-image works so the user can be asked whether to download them. Use whenever the user gives a pixiv URL or asks to download pixiv images.
 ---
 
 # pixiv-download
@@ -41,7 +41,7 @@ Script: `scripts\pixiv_download.py`
 (Python 3 with `requests`; already installed).
 
 ```powershell
-python -I -X utf8 "scripts\pixiv_download.py" --url "<pixiv URL>" --out "<destination>" --mode plain|zip|flat
+python -I -X utf8 "scripts\pixiv_download.py" --url "<pixiv URL>" --mode plain|zip|flat
 ```
 
 - `-X utf8` is required on Windows consoles with a GBK/Chinese code page:
@@ -52,10 +52,13 @@ python -I -X utf8 "scripts\pixiv_download.py" --url "<pixiv URL>" --out "<destin
 - Accepted URLs: `https://www.pixiv.net/artworks/<id>`,
   `https://www.pixiv.net/user/<uid>/series/<sid>` (also `/users/`, `/en/`,
   or no scheme).
-- `--out` defaults to the current directory. If the user names a destination
-  (e.g. `pixiv`), pass it; otherwise the working directory is fine.
+- `--out` defaults to `./pixiv` (relative to the working directory). Pass
+  `--out` only when the user names another destination.
 - `--mode` is the user's choice from the question above: `plain`, `zip`, or
   `flat` (defaults to `plain` only if omitted).
+- `--ugoira` downloads ugoira animations as their original animation zip.
+  Without it the script skips each ugoira work and prints a
+  `[?] <id> <title>: non-image work (ugoira)` line for it (see After running).
 - Options: `--workers N` (default 4), `--limit N` (series debug: first N
   episodes), `--phpsessid XXX` (only if probing fails; normally unnecessary),
   `--proxy URL` (auto-detected otherwise).
@@ -63,12 +66,12 @@ python -I -X utf8 "scripts\pixiv_download.py" --url "<pixiv URL>" --out "<destin
 ## Output
 
 ```
-plain:  <out>/<author>/<series title>/<NN title>/<illust_id>_p<N>.<ext>
-        <out>/<author>/<title>/<illust_id>_p<N>.<ext>
-zip:    <out>/<author>/<series title>/<NN title>.zip
-        <out>/<author>/<title>.zip
-flat:   <out>/[<author>] <series title>/<NN title>.zip
-        <out>/[<author>] <title>.zip
+plain:  ./pixiv/<author>/<series title>/<NN title>/<illust_id>_p<N>.<ext>
+        ./pixiv/<author>/<title>/<illust_id>_p<N>.<ext>
+zip:    ./pixiv/<author>/<series title>/<NN title>.zip
+        ./pixiv/<author>/<title>.zip
+flat:   ./pixiv/[<author>] <series title>/<NN title>.zip
+        ./pixiv/[<author>] <title>.zip
 pixiv.txt                                inside each work folder / zip root
 ```
 
@@ -85,18 +88,45 @@ pixiv.txt                                inside each work folder / zip root
   folder): the images plus `pixiv.txt`. The original downloaded folder is
   removed once the zip passes verification.
 - Filenames are the originals from `i.pximg.net` (e.g. `123456789_p0.png`).
+- Ugoira (`--ugoira`): the work's entry holds pixiv's original frame archive
+  `<illust_id>_ugoira1920x1080.zip` beside `pixiv.txt`; in zip / flat modes
+  the outer `<title>.zip` therefore contains that original zip plus
+  `pixiv.txt`.
 - `pixiv.txt` layout: artwork URL, blank line, `series title #N` (series works
   only), title, description (`<br>` → newline), blank line, tag row, blank
   line, `发布时间: YYYY-MM-DD HH:MM:SS (JST)` (the work's `createDate`).
 - Timestamps: each page image `pN` gets filesystem mtime = publish time
   (`createDate`) + N × 2 seconds, ascending in web page order (numeric `N`,
-  so `p10` comes after `p9`). In zip / flat modes the timestamps are set on
-  the temp files before packing, so 7-Zip stores them in the zip entries and
-  extraction restores the order; packing verifies each entry's time.
+  so `p10` comes after `p9`); a ugoira zip gets mtime = publish time. In
+  zip / flat modes the timestamps are set on the temp files before packing,
+  so 7-Zip stores them in the zip entries and extraction restores the order;
+  packing verifies each entry's time.
 - Tag row: space-separated labels `R-18`/`R-18G`, `AI生成` (aiType==2),
   `原创` (isOriginal) when applicable, then each tag as
   `#tag+EnglishTranslation` separated by spaces (translations from the
   `?lang=en` detail API; the R-18 label is not repeated as a hashtag).
+
+## After running
+
+1. Check the exit code (0 = every requested page/file downloaded). Read the
+   `[done]` line: `downloaded` pages/files, `skipped`, `failed`, and
+   `nonimage` (ugoira works skipped pending the user's answer).
+2. Report in the user's language: chosen layout, output path, work and page
+   count, and any failures. For long series, run the script with Bash
+   `run_in_background`, then summarize when done.
+3. Act on the question lines the script printed — after the requested works
+   are downloaded, ask the user with `AskUserQuestion` (put both questions in
+   one call when both appear):
+   - `[?] <id> <title>: non-image work (ugoira)` — ask whether to download
+     the animation. On yes, re-run the same command with `--ugoira` added;
+     already-downloaded works are skipped.
+   - `[series] <id> is #N/M of series "<title>": <series URL>` — printed for
+     single-artwork runs whose work belongs to a series. Tell the user the
+     downloaded work is episode N of an M-episode series and ask whether to
+     download the whole series. On yes, run the script on the series URL with
+     the same `--mode` and `--out`; works already downloaded are skipped.
+4. Do not edit the script unless the user asks. If it fails, read its output
+   first; a stuck probe usually means the proxy is down.
 
 ## How it works (troubleshooting reference)
 
@@ -116,20 +146,17 @@ pixiv.txt                                inside each work folder / zip root
   nothing the script probes page 0 at the other dates, and any page that still
   fails is re-probed individually at those dates before being counted as
   failed.
+- Ugoira animations (`illustType` 2) have no image pages; the original frame
+  archive is probed at
+  `https://i.pximg.net/img-zip-ugoira/img/YYYY/MM/DD/HH/MM/SS/<id>_ugoira1920x1080.zip`
+  the same way (JST from `createDate`, seconds 00–59). The `ugoira_meta` API
+  returns 404 to logged-out guests.
 - Series membership is walked via `seriesNavData.next` from `firstIllustId`
-  (`/ajax/illust/<id>`), no login needed.
+  (`/ajax/illust/<id>`), no login needed. `[series]` hints take `total` and
+  `userId` from `/ajax/series/<sid>`.
 - Network access: the script reads `HTTPS_PROXY` or the Windows system
   proxy when present; direct connection otherwise.
 - Re-running resumes: files already present are skipped; in `zip`/`flat`
   modes a work whose verified archive already exists is skipped.
 - In `flat` mode the empty leftover author/series staging folders are removed
   after archiving.
-
-## After running
-
-1. Check the exit code (0 = every page downloaded).
-2. Report in the user's language: chosen layout, output path, episode/work
-   count, total pages, and any failures.
-3. For long series, use Bash `run_in_background`, then summarize when done.
-4. Do not edit the script unless the user asks. If it fails, read its output
-   first; a stuck probe usually means the proxy is down.

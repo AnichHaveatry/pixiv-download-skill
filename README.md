@@ -1,13 +1,14 @@
 # pixiv-download — a Claude Code skill
 
-Download pixiv series and single artworks in original quality, no login required.
+Download pixiv series, single artworks, and ugoira animations in original quality, no login required.
 
 Give Claude a pixiv URL — a single artwork (`https://www.pixiv.net/artworks/<id>`) or a series
 (`https://www.pixiv.net/user/<uid>/series/<sid>`) — and the bundled script saves every page with its
-original filename, grouped by author and series, plus a `pixiv.txt` caption per work (title,
-description, tags with English translations). Before downloading, Claude asks which of three save
-layouts you want: uncompressed folders, one zip per work beside its folder, or author-prefixed zips
-at the root.
+original filename under `./pixiv`, grouped by author and series, plus a `pixiv.txt` caption per work
+(title, description, tags with English translations). Before downloading, Claude asks which of three
+save layouts you want: uncompressed folders, one zip per work beside its folder, or author-prefixed
+zips at the root. After downloading single works it offers to fetch the rest of any series they
+belong to, and it asks before downloading ugoira animations as their original animation zip.
 
 Originals come straight from pixiv's image CDN (a manually saved image is only a 1200-px
 re-encode); no account is needed, downloads resume where they stopped, and pages an artist appended
@@ -31,10 +32,11 @@ Usage, options, output layout, `pixiv.txt` format and how the download works are
 
 ## 中文速览
 
-把单幅作品或系列的 pixiv 链接交给 Claude 即可：原图、原始文件名，按作者/系列/章节归档，每个
-作品附 `pixiv.txt`（标题、简介、带英文翻译的标签）。下载前 Claude 会让你从三种保存方式中选择：
-不压缩原样文件夹 / 每个作品原地打包 zip / 加 `[作者名] ` 前缀并移到根目录的 zip。无需登录，
-断点续传，R-18 原图同样可下载。安装命令见上；详细说明以 SKILL.md 为准。
+把单幅作品或系列的 pixiv 链接交给 Claude 即可：原图、原始文件名，按作者/系列/章节归档到
+`./pixiv`，每个作品附 `pixiv.txt`（标题、简介、带英文翻译的标签）。下载前 Claude 会让你从三种
+保存方式中选择：不压缩原样文件夹 / 每个作品原地打包 zip / 加 `[作者名] ` 前缀并移到根目录的 zip。
+无需登录，断点续传，R-18 原图同样可下载；作品若属于合集会主动询问是否下载整个合集，遇到动图也会
+先询问再下载原始动画 zip。安装命令见上；详细说明以 SKILL.md 为准。
 
 ## Disclaimer
 
