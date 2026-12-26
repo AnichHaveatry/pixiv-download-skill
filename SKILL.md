@@ -104,6 +104,9 @@ pixiv.txt                                inside each work folder / zip root
 
 - pixiv's web API refuses R-18 image lists to logged-out guests, but the image
   CDN `i.pximg.net` serves the originals anonymously.
+- Right-click / manually saved pixiv images (`<id>_p<N>_master1200.jpg`) are
+  1200-px re-encodes, not originals; only the `img-original` URL below yields
+  the original `<id>_p<N>.<ext>`.
 - Original URL pattern:
   `https://i.pximg.net/img-original/img/YYYY/MM/DD/HH/MM/SS/<id>_p<N>.<ext>`
   in JST, derived from the work's `createDate`; the seconds are not exposed by

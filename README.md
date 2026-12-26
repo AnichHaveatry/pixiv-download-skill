@@ -11,7 +11,9 @@ filename, grouped by author and series, together with a `pixiv.txt` caption
 pixiv's web API refuses R-18 image lists to logged-out guests, but the image CDN
 `i.pximg.net` serves the originals anonymously. This skill reconstructs each
 original's URL from the work's creation date and downloads it directly — so it
-works without an account and always gets the original file.
+works without an account and always gets the original file. (A manually saved
+image such as `123456789_p0_master1200.jpg` is only a 1200-px re-encode, not the
+original.)
 
 ## Features
 
