@@ -1,6 +1,6 @@
 ---
 name: pixiv-download
-description: Download pixiv series or single artworks in original quality — URLs like https://www.pixiv.net/user/UID/series/SID or https://www.pixiv.net/artworks/ID, including ugoira animations when requested. Saves originals with their original filenames under ./pixiv and writes a pixiv.txt caption per work; flags works that belong to a series and non-image works so the user can be asked whether to download them. Use whenever the user gives a pixiv URL or asks to download pixiv images.
+description: Download pixiv series or single artworks in original quality — URLs like https://www.pixiv.net/user/UID/series/SID or https://www.pixiv.net/artworks/ID, including ugoira animations when requested. Saves originals with their original filenames under ./pixiv and writes a pixiv.txt caption per work; flags works that belong to a series and non-image works so the user can be asked whether to download them, and asks whether saved ugoira frame zips should be converted to video/GIF. Use whenever the user gives a pixiv URL or asks to download pixiv images.
 ---
 
 # pixiv-download
@@ -52,12 +52,18 @@ python -I -X utf8 "scripts\pixiv_download.py" --url "<pixiv URL>" --mode plain|z
 - Accepted URLs: `https://www.pixiv.net/artworks/<id>`,
   `https://www.pixiv.net/user/<uid>/series/<sid>` (also `/users/`, `/en/`,
   or no scheme).
+- Pass several URLs in one run by repeating `--url`, or with
+  `--url-file <file>` (one URL per line; blank lines and `#` comments are
+  ignored). The chosen `--mode` and `--out` apply to every URL; each URL
+  prints its own `[i]`/`[+]`/`[?]`/`[convert?]`/`[series]` lines and one
+  `[done]` total closes the run.
 - `--out` defaults to `./pixiv` (relative to the working directory). Pass
   `--out` only when the user names another destination.
 - `--mode` is the user's choice from the question above: `plain`, `zip`, or
   `flat` (defaults to `plain` only if omitted).
-- `--ugoira` downloads ugoira animations as their original animation zip.
-  Without it the script skips each ugoira work and prints a
+- `--ugoira` downloads ugoira animations as their original frame zip, saved
+  as-is; the script then prints a `[convert?]` line. Without `--ugoira` the
+  script skips each ugoira work and prints a
   `[?] <id> <title>: non-image work (ugoira)` line for it (see After running).
 - Options: `--workers N` (default 4), `--limit N` (series debug: first N
   episodes), `--phpsessid XXX` (only if probing fails; normally unnecessary),
@@ -89,9 +95,9 @@ pixiv.txt                                inside each work folder / zip root
   removed once the zip passes verification.
 - Filenames are the originals from `i.pximg.net` (e.g. `123456789_p0.png`).
 - Ugoira (`--ugoira`): the work's entry holds pixiv's original frame archive
-  `<illust_id>_ugoira1920x1080.zip` beside `pixiv.txt`; in zip / flat modes
-  the outer `<title>.zip` therefore contains that original zip plus
-  `pixiv.txt`.
+  `<illust_id>_ugoira1920x1080.zip` exactly as served (a zip of JPEG frames)
+  beside `pixiv.txt`; in zip / flat modes the outer `<title>.zip` therefore
+  contains that original zip plus `pixiv.txt`.
 - `pixiv.txt` layout: artwork URL, blank line, `series title #N` (series works
   only), title, description (`<br>` → newline), blank line, tag row, blank
   line, `发布时间: YYYY-MM-DD HH:MM:SS (JST)` (the work's `createDate`).
@@ -115,11 +121,21 @@ pixiv.txt                                inside each work folder / zip root
    count, and any failures. For long series, run the script with Bash
    `run_in_background`, then summarize when done.
 3. Act on the question lines the script printed — after the requested works
-   are downloaded, ask the user with `AskUserQuestion` (put both questions in
-   one call when both appear):
+   are downloaded, ask the user with `AskUserQuestion` (put all questions
+   from one run in one call when several appear):
    - `[?] <id> <title>: non-image work (ugoira)` — ask whether to download
      the animation. On yes, re-run the same command with `--ugoira` added;
-     already-downloaded works are skipped.
+     already-downloaded works are skipped. That run then prints a
+     `[convert?]` line for the saved animation.
+   - `[convert?] <id> <title>: original ugoira zip saved as-is` — ask whether
+     to convert the saved frame zip into an animation/video (MP4 or GIF).
+     On yes, extract the frames from `<id>_ugoira1920x1080.zip` (inside the
+     work folder or the outer zip) and encode them with ffmpeg: MP4 as
+     `-c:v libx264 -pix_fmt yuv420p -movflags +faststart`, or GIF with
+     palettegen/paletteuse; use 30 fps unless frame delays are available
+     (`ugoira_meta`). Write `<id>_ugoira.mp4` or `<id>_ugoira.gif` into the
+     same work entry beside the original zip, keeping `pixiv.txt` and the
+     original frames zip unless the user asks to replace it.
    - `[series] <id> is #N/M of series "<title>": <series URL>` — printed for
      single-artwork runs whose work belongs to a series. Tell the user the
      downloaded work is episode N of an M-episode series and ask whether to

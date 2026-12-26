@@ -8,7 +8,8 @@ original filename under `./pixiv`, grouped by author and series, plus a `pixiv.t
 (title, description, tags with English translations). Before downloading, Claude asks which of three
 save layouts you want: uncompressed folders, one zip per work beside its folder, or author-prefixed
 zips at the root. After downloading single works it offers to fetch the rest of any series they
-belong to, and it asks before downloading ugoira animations as their original animation zip.
+belong to, and it asks before downloading ugoira animations (saved as pixiv's original frame zip),
+then asks whether you want the frames converted into an MP4 or GIF.
 
 Originals come straight from pixiv's image CDN (a manually saved image is only a 1200-px
 re-encode); no account is needed, downloads resume where they stopped, and pages an artist appended
@@ -36,7 +37,7 @@ Usage, options, output layout, `pixiv.txt` format and how the download works are
 `./pixiv`，每个作品附 `pixiv.txt`（标题、简介、带英文翻译的标签）。下载前 Claude 会让你从三种
 保存方式中选择：不压缩原样文件夹 / 每个作品原地打包 zip / 加 `[作者名] ` 前缀并移到根目录的 zip。
 无需登录，断点续传，R-18 原图同样可下载；作品若属于合集会主动询问是否下载整个合集，遇到动图也会
-先询问再下载原始动画 zip。安装命令见上；详细说明以 SKILL.md 为准。
+先询问再下载原始帧 zip（原样保存），之后询问是否转成 MP4/GIF。安装命令见上；详细说明以 SKILL.md 为准。
 
 ## Disclaimer
 

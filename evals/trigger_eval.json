@@ -6,6 +6,8 @@
   {"query": "这个 pixiv 系列的图都下下来，打 zip 包放根目录", "should_trigger": true},
   {"query": "pixiv.net/artworks/133379390 的原图能下吗，帮我下了", "should_trigger": true},
   {"query": "download all episodes of https://www.pixiv.net/en/users/12345/series/67890", "should_trigger": true},
+  {"query": "帮我下载这个 pixiv 动图：https://www.pixiv.net/artworks/152835834", "should_trigger": true},
+  {"query": "这张 pixiv 图好像属于一个合集，整个系列都帮我下了", "should_trigger": true},
   {"query": "帮我从 unsplash 下载几张壁纸", "should_trigger": false},
   {"query": "用 yt-dlp 下载这个 youtube 视频", "should_trigger": false},
   {"query": "写一个脚本统计我电脑里 pixiv 图片文件夹占多大空间", "should_trigger": false},
@@ -13,5 +15,6 @@
   {"query": "把这张本地图片压缩成 zip", "should_trigger": false},
   {"query": "用 matplotlib 画一张柱状图", "should_trigger": false},
   {"query": "帮我找几张适合做头像的二次元插画", "should_trigger": false},
-  {"query": "如何把一个文件夹里的图片按名字重命名", "should_trigger": false}
+  {"query": "如何把一个文件夹里的图片按名字重命名", "should_trigger": false},
+  {"query": "把本地这段 gif 转成 mp4 视频", "should_trigger": false}
 ]
