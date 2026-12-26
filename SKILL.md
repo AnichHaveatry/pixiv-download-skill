@@ -154,7 +154,8 @@ pixiv.txt                                inside each work folder / zip root
 - Original URL pattern:
   `https://i.pximg.net/img-original/img/YYYY/MM/DD/HH/MM/SS/<id>_p<N>.<ext>`
   in JST, derived from the work's `createDate`; the seconds are not exposed by
-  the API, so the script probes 00–59 trying png/jpg/gif, sending
+  the API, so the script probes 00–59 trying png/jpg/gif in waves of up to 12
+  concurrent HEAD requests (`PROBE_WORKERS`), sending
   `Referer: https://www.pixiv.net/`.
 - Pages appended in a later edit are stored under the work's
   `uploadDate`/`reuploadDate` path instead of `createDate`'s, so URLs built

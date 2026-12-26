@@ -63,6 +63,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 JST = timezone(timedelta(hours=9))
 EXTS = ("png", "jpg", "gif")
+PROBE_WORKERS = 12  # max concurrent HEAD probes while searching timestamps
 
 ARTWORK_RE = re.compile(r"pixiv\.net/(?:[a-z]{2}/)?artworks/(\d+)")
 SERIES_RE = re.compile(r"pixiv\.net/(?:[a-z]{2}/)?users?/(\d+)/series/(\d+)")
@@ -296,21 +297,28 @@ def _head_ok(session, url):
         return False, url
 
 
+def _probe_wave(session, pool, urls):
+    futs = [pool.submit(_head_ok, session, u) for u in urls]
+    for fut in concurrent.futures.as_completed(futs):
+        ok, url = fut.result()
+        if ok:
+            return url
+    return None
+
+
 def probe_page_url(session, work, pool, page=0):
-    """Find a real original-image URL by probing i.pximg.net."""
+    """Find a real original-image URL by probing i.pximg.net.
+    Seconds are probed in waves of up to PROBE_WORKERS concurrent HEADs."""
     dt = datetime.fromisoformat(work["createDate"]).astimezone(JST)
+    step = max(1, PROBE_WORKERS // len(EXTS))
     for off in (0, -1, 1, -2, 2):
         m = dt + timedelta(minutes=off)
         base = f"{IMG_CDN}/img-original/img/{m:%Y/%m/%d/%H/%M}"
-        for sec in range(60):
-            futs = [pool.submit(_head_ok, session,
-                                f"{base}/{sec:02d}/{work['id']}_p{page}.{e}")
+        for start in range(0, 60, step):
+            urls = [f"{base}/{sec:02d}/{work['id']}_p{page}.{e}"
+                    for sec in range(start, min(start + step, 60))
                     for e in EXTS]
-            hit = None
-            for fut in concurrent.futures.as_completed(futs):
-                ok, url = fut.result()
-                if ok and hit is None:
-                    hit = url
+            hit = _probe_wave(session, pool, urls)
             if hit:
                 return hit
     return None
@@ -388,12 +396,12 @@ def probe_ugoira_url(session, work, pool):
     for off in (0, -1, 1, -2, 2):
         m = dt + timedelta(minutes=off)
         base = f"{IMG_CDN}/img-zip-ugoira/img/{m:%Y/%m/%d/%H/%M}"
-        futs = [pool.submit(_head_ok, session, f"{base}/{sec:02d}/{name}")
-                for sec in range(60)]
-        for fut in concurrent.futures.as_completed(futs):
-            ok, url = fut.result()
-            if ok:
-                return url
+        for start in range(0, 60, PROBE_WORKERS):
+            urls = [f"{base}/{sec:02d}/{name}"
+                    for sec in range(start, min(start + PROBE_WORKERS, 60))]
+            hit = _probe_wave(session, pool, urls)
+            if hit:
+                return hit
     return None
 
 
@@ -745,7 +753,7 @@ def main():
           f"mode: {args.mode}", flush=True)
 
     total = {"ok": 0, "skipped": 0, "failed": 0, "nonimage": 0}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
         for idx, url in enumerate(urls, 1):
             if len(urls) > 1:
                 print(f"[i] === {idx}/{len(urls)}: {url}", flush=True)
